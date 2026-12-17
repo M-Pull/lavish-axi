@@ -104,6 +104,34 @@ function isModeToggleHotkeyEvent(event) {
   return Boolean(event.metaKey || event.ctrlKey) && String(event.key || "").toLowerCase() === MODE_TOGGLE_HOTKEY_KEY;
 }
 
+// Keyboard navigation over artifact elements lives in the SDK, which owns the artifact DOM. The
+// chrome only forwards the keys while its own document has focus: the entry chord always, and the
+// plain navigation keys only while the SDK reports navigation active. Mirrors `navKeyAction` in
+// src/keyboard-nav.js.
+function chromeNavKeyAction(event, active) {
+  if (event.altKey || event.shiftKey || event.isComposing) return null;
+  const arrow = /^Arrow(Up|Down|Left|Right)$/.test(String(event.key || ""));
+  const back = event.key === "ArrowUp" || event.key === "ArrowLeft";
+  const apple = /Mac|iP(hone|ad|od)/.test(String(window.navigator?.platform || ""));
+  const entry = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (arrow && entry) return back ? "top-prev" : "top-next";
+  if (!active || event.metaKey || event.ctrlKey) return null;
+  if (arrow) return back ? "prev" : "next";
+  if (event.key === "Enter") return "enter";
+  if (event.key === "Escape") return "escape";
+  return null;
+}
+
+// Native controls, editable regions, and the composer keep their keys.
+function isNavExemptTarget(target) {
+  if (typeof target?.closest !== "function") return false;
+  return !!target.closest(
+    "button,input,select,textarea,option,label,summary,a[href],[contenteditable]:not([contenteditable='false']),[role='button'],[role='menuitem'],[role='tab'],[role='option'],[role='dialog'],[data-lavish-action]",
+  );
+}
+
+let artifactNavActive = false;
+
 const frame = /** @type {HTMLIFrameElement} */ (document.getElementById("artifact"));
 const panelScroll = /** @type {HTMLDivElement} */ (document.getElementById("panelScroll"));
 const queuedLog = /** @type {HTMLDivElement} */ (document.getElementById("queuedLog"));
@@ -4420,6 +4448,7 @@ window.addEventListener("message", (event) => {
   if (msg.type === "lavish:endSession") endSession();
   if (msg.type === "lavish:revisions") applyRevisionMessage(msg);
   if (msg.type === "lavish:toggleAnnotationMode") toggleAnnotationMode();
+  if (msg.type === "lavish:navState") artifactNavActive = msg.active === true;
   if (msg.type === "lavish:editQueuedAnchor") editQueuedAnchor(String(msg.selector || ""));
 });
 
@@ -4744,7 +4773,24 @@ document.addEventListener(
   },
   true,
 );
+// Capture phase so a navigation key in the chrome reaches the artifact before the chrome's own
+// Escape handling. Focus moves into the frame, so the following keys go to the SDK directly.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (!annotation || ended || !whiteboardOverlay.hidden || !shareDialog.hidden) return;
+    if (isNavExemptTarget(event.target)) return;
+    const action = chromeNavKeyAction(event, artifactNavActive);
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    frame.focus();
+    postToFrame({ type: "lavish:navKey", action });
+  },
+  true,
+);
 frame.addEventListener("load", () => {
+  artifactNavActive = false;
   if (artifactSpokeToken !== artifactLoadToken) armArtifactAvailabilityProbe(artifactLoadToken);
   postToFrame({ type: "lavish:setAnnotationMode", enabled: annotation && !ended });
   // Replay the pre-reload scroll position so hot reloads don't jump the artifact to the top.

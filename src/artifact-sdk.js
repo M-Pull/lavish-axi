@@ -1,6 +1,7 @@
 /* global CSS, Element, MutationObserver, ResizeObserver, document, getComputedStyle, parent, window */
 
 import { readArtifactRevisions } from "./artifact-revisions.js";
+import { isDoubleEnter, navChildren, navKeyAction, navRoots, stepNav } from "./keyboard-nav.js";
 import * as mermaidHelpers from "./mermaid-node.js";
 import { tableCellTarget } from "./table-cell.js";
 
@@ -1271,6 +1272,7 @@ export function createArtifactSdk(
     }
     if (!annotationMode && style) style.remove();
     if (!annotationMode) closeCard();
+    if (!annotationMode) setNavPath([]);
 
     // Freeze Mermaid pan/zoom while annotating so nodes sit at stable screen
     // positions and a click resolves cleanly to one node instead of panning.
@@ -2298,7 +2300,7 @@ export function createArtifactSdk(
       shadow.addEventListener(type, (event) => event.stopPropagation());
     }
     const style = document.createElement("style");
-    style.textContent = `:host{all:initial;position:fixed;z-index:2147483647;left:0;top:0;color-scheme:dark;--ink-900:#0f1115;--ink-800:#11141a;--ink-700:#171a21;--ink-600:#1c212b;--steel-700:#2a2f3a;--steel-600:#303745;--steel-500:#3c4557;--steel-400:#8c96aa;--steel-300:#aeb6c6;--steel-200:#b9c0cf;--steel-100:#d8deea;--cream-50:#fffbf3;--cream-100:#f7f3ea;--cream-200:#e8e1cf;--brass-500:#f4c95d;--brass-400:#ffd877;--brass-ink:#17130a;--bg:var(--ink-900);--bg-panel:var(--ink-800);--bg-elevated:var(--ink-600);--fg:var(--cream-100);--fg-faint:var(--steel-300);--border:var(--steel-600);--accent:#f4c95d;--accent-hover:#ffd877;--font-sans:Geist,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--font-mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--radius-md:10px;--radius-xl:14px;--shadow-floating:0 20px 70px rgba(0,0,0,.35);font-family:var(--font-sans)}*{box-sizing:border-box}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.lavish-text-highlight{position:fixed;pointer-events:none;background:rgba(244,201,93,.28);border-radius:2px;box-shadow:0 0 0 1px rgba(244,201,93,.45)}.lavish-annotation-card{position:fixed;width:min(320px,calc(100vw - 24px));padding:12px;border-radius:var(--radius-xl);background:var(--bg-panel);color:var(--fg);border:1px solid var(--accent);box-shadow:var(--shadow-floating);font:14px/1.4 var(--font-sans)}.lavish-heading{font-weight:700;margin-bottom:6px}.lavish-annotation-card textarea{width:100%;min-height:86px;resize:vertical;border-radius:var(--radius-md);border:1px solid var(--border);background:var(--bg);color:var(--fg);padding:9px;font:inherit;font-family:var(--font-sans)}.lavish-annotation-card textarea::placeholder{color:var(--fg-faint)}.lavish-annotation-card .lavish-hint{margin-top:6px;font-size:11px;color:var(--fg-faint)}.lavish-annotation-card .lavish-hint-alert{color:#ff9d7a;font-weight:700}.lavish-annotation-card .lavish-row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.lavish-annotation-card button{border:0;border-radius:var(--radius-md);padding:8px 10px;font-family:var(--font-sans);font-size:13px;font-weight:700;cursor:pointer}.lavish-annotation-card button:active{opacity:.85}.lavish-annotation-card .lavish-send{background:var(--accent);color:var(--brass-ink)}.lavish-annotation-card .lavish-send:hover{background:var(--accent-hover)}.lavish-annotation-card .lavish-cancel{background:var(--steel-700);color:var(--fg)}.lavish-annotation-card.is-dropping{outline:2px dashed var(--accent);outline-offset:3px}.lavish-attachments{display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:176px;overflow-y:auto}.lavish-attachment-chip{display:flex;align-items:center;gap:8px;padding:6px;border-radius:var(--radius-md);background:var(--bg);border:1px solid var(--border)}.lavish-attachment-chip.is-error{border-color:#e0623d}.lavish-attachment-thumb{width:32px;height:32px;border-radius:6px;object-fit:cover;background:var(--ink-700);flex:0 0 auto}.lavish-attachment-thumb-empty{display:inline-block}.lavish-attachment-body{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}.lavish-attachment-name{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lavish-attachment-status{font-size:11px;color:var(--fg-faint)}.lavish-attachment-status-error{color:#ff9d7a}.lavish-attachment-retry{flex:0 0 auto;padding:4px 8px;font-size:11px;font-weight:700;border-radius:8px;background:var(--steel-700);color:var(--fg);cursor:pointer;border:0}.lavish-attachment-remove{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0!important;border-radius:50%;background:transparent;color:rgba(255,255,255,.85);cursor:pointer;border:0}.lavish-attachment-remove:hover{background:rgba(255,255,255,.14);color:#fff}.lavish-attach-row{margin-top:8px}.lavish-attach{display:inline-flex;align-items:center;gap:6px;padding:6px 9px!important;background:var(--steel-700)!important;color:var(--fg)!important;font-size:12px!important}.lavish-attach:hover{background:var(--steel-600)!important}.lavish-reveal-marker{position:fixed;pointer-events:none;border:2px solid var(--accent);border-radius:4px;box-shadow:0 0 0 4px rgba(244,201,93,.22);animation:lavish-reveal-pulse 2.4s var(--ease,ease-out) forwards}@keyframes lavish-reveal-pulse{0%{opacity:0}12%{opacity:1}70%{opacity:1}100%{opacity:0}}`;
+    style.textContent = `:host{all:initial;position:fixed;z-index:2147483647;left:0;top:0;color-scheme:dark;--ink-900:#0f1115;--ink-800:#11141a;--ink-700:#171a21;--ink-600:#1c212b;--steel-700:#2a2f3a;--steel-600:#303745;--steel-500:#3c4557;--steel-400:#8c96aa;--steel-300:#aeb6c6;--steel-200:#b9c0cf;--steel-100:#d8deea;--cream-50:#fffbf3;--cream-100:#f7f3ea;--cream-200:#e8e1cf;--brass-500:#f4c95d;--brass-400:#ffd877;--brass-ink:#17130a;--bg:var(--ink-900);--bg-panel:var(--ink-800);--bg-elevated:var(--ink-600);--fg:var(--cream-100);--fg-faint:var(--steel-300);--border:var(--steel-600);--accent:#f4c95d;--accent-hover:#ffd877;--font-sans:Geist,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--font-mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--radius-md:10px;--radius-xl:14px;--shadow-floating:0 20px 70px rgba(0,0,0,.35);font-family:var(--font-sans)}*{box-sizing:border-box}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.lavish-text-highlight{position:fixed;pointer-events:none;background:rgba(244,201,93,.28);border-radius:2px;box-shadow:0 0 0 1px rgba(244,201,93,.45)}.lavish-annotation-card{position:fixed;width:min(320px,calc(100vw - 24px));padding:12px;border-radius:var(--radius-xl);background:var(--bg-panel);color:var(--fg);border:1px solid var(--accent);box-shadow:var(--shadow-floating);font:14px/1.4 var(--font-sans)}.lavish-heading{font-weight:700;margin-bottom:6px}.lavish-annotation-card textarea{width:100%;min-height:86px;resize:vertical;border-radius:var(--radius-md);border:1px solid var(--border);background:var(--bg);color:var(--fg);padding:9px;font:inherit;font-family:var(--font-sans)}.lavish-annotation-card textarea::placeholder{color:var(--fg-faint)}.lavish-annotation-card .lavish-hint{margin-top:6px;font-size:11px;color:var(--fg-faint)}.lavish-annotation-card .lavish-hint-alert{color:#ff9d7a;font-weight:700}.lavish-annotation-card .lavish-row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.lavish-annotation-card button{border:0;border-radius:var(--radius-md);padding:8px 10px;font-family:var(--font-sans);font-size:13px;font-weight:700;cursor:pointer}.lavish-annotation-card button:active{opacity:.85}.lavish-annotation-card .lavish-send{background:var(--accent);color:var(--brass-ink)}.lavish-annotation-card .lavish-send:hover{background:var(--accent-hover)}.lavish-annotation-card .lavish-cancel{background:var(--steel-700);color:var(--fg)}.lavish-annotation-card.is-dropping{outline:2px dashed var(--accent);outline-offset:3px}.lavish-attachments{display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:176px;overflow-y:auto}.lavish-attachment-chip{display:flex;align-items:center;gap:8px;padding:6px;border-radius:var(--radius-md);background:var(--bg);border:1px solid var(--border)}.lavish-attachment-chip.is-error{border-color:#e0623d}.lavish-attachment-thumb{width:32px;height:32px;border-radius:6px;object-fit:cover;background:var(--ink-700);flex:0 0 auto}.lavish-attachment-thumb-empty{display:inline-block}.lavish-attachment-body{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}.lavish-attachment-name{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lavish-attachment-status{font-size:11px;color:var(--fg-faint)}.lavish-attachment-status-error{color:#ff9d7a}.lavish-attachment-retry{flex:0 0 auto;padding:4px 8px;font-size:11px;font-weight:700;border-radius:8px;background:var(--steel-700);color:var(--fg);cursor:pointer;border:0}.lavish-attachment-remove{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0!important;border-radius:50%;background:transparent;color:rgba(255,255,255,.85);cursor:pointer;border:0}.lavish-attachment-remove:hover{background:rgba(255,255,255,.14);color:#fff}.lavish-attach-row{margin-top:8px}.lavish-attach{display:inline-flex;align-items:center;gap:6px;padding:6px 9px!important;background:var(--steel-700)!important;color:var(--fg)!important;font-size:12px!important}.lavish-attach:hover{background:var(--steel-600)!important}.lavish-reveal-marker{position:fixed;pointer-events:none;border:2px solid var(--accent);border-radius:4px;box-shadow:0 0 0 4px rgba(244,201,93,.22);animation:lavish-reveal-pulse 2.4s var(--ease,ease-out) forwards}.lavish-sr-only{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.lavish-nav-focus{position:fixed;pointer-events:none;border:2px solid var(--accent);border-radius:6px;box-shadow:0 0 0 4px rgba(244,201,93,.28),0 0 0 1px rgba(15,17,21,.6) inset}@keyframes lavish-reveal-pulse{0%{opacity:0}12%{opacity:1}70%{opacity:1}100%{opacity:0}}`;
     shadow.appendChild(style);
     return shadow;
   }
@@ -2322,6 +2324,12 @@ export function createArtifactSdk(
     // (a page declaring data-lavish-annotate="off" closes at boot) would overwrite a stored
     // draft the chrome has not replayed yet, because that replay waits for the frame's load event.
     if (hadCard) scheduleReviewStateReport();
+    // A card opened from keyboard navigation hands the keyboard back to navigation on the same
+    // element, whether it was sent or dismissed.
+    if (navCardOpen) {
+      navCardOpen = false;
+      setNavPath(navPath);
+    }
   }
 
   // Apple platforms use Cmd where others use Ctrl, both for shortcut hints and link-follow clicks.
@@ -2512,7 +2520,12 @@ export function createArtifactSdk(
         if (queued && sendNow) sendQueuedPrompts();
       } else if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
         // Close only when there is nothing to lose; excludes isComposing since mid-IME text isn't in textarea.value yet.
-        if (textarea.value.trim() || attachments.hasPending() || attachments.hasErrors() || attachments.hasReady())
+        // A card opened from keyboard navigation always closes, because Esc is how the reviewer
+        // steps back out to navigation.
+        if (
+          !navCardOpen &&
+          (textarea.value.trim() || attachments.hasPending() || attachments.hasErrors() || attachments.hasReady())
+        )
           return;
         event.preventDefault();
         closeCard();
@@ -2587,6 +2600,7 @@ export function createArtifactSdk(
     if (msg.type === "lavish:queuedAnchors") {
       queuedAnchorSelectors = new Set(Array.isArray(msg.selectors) ? msg.selectors.map(String) : []);
     }
+    if (msg.type === "lavish:navKey") handleNavAction(String(msg.action || ""));
     if (msg.type === "lavish:annotateElement" && annotationMode) {
       const queued = queuedAnchorElements.get(msg.selector)?.deref();
       const target = queued && queued.isConnected !== false ? queued : safeQuerySelector(msg.selector);
@@ -2754,6 +2768,201 @@ export function createArtifactSdk(
     },
     true,
   );
+
+  // Keyboard navigation over the same elements a click annotates. Cmd+Arrow (Ctrl+Arrow off
+  // Apple platforms) enters it; plain arrows, Enter, and Esc act only while it is active. A double
+  // Enter opens the ordinary annotation card on the focused element. Capture phase so it works
+  // wherever focus sits in the artifact, except in Lavish UI, native controls, editable regions,
+  // and data-lavish-action elements, which keep their keys.
+  const NAV_DOUBLE_ENTER_MS = 400;
+  const NAV_SKIP_TAGS = new Set([
+    "script",
+    "style",
+    "template",
+    "noscript",
+    "head",
+    "meta",
+    "link",
+    "title",
+    "base",
+    "br",
+    "wbr",
+  ]);
+  const NAV_LEAF_TAGS = new Set([
+    "svg",
+    "img",
+    "video",
+    "audio",
+    "canvas",
+    "iframe",
+    "picture",
+    "object",
+    "embed",
+    "math",
+  ]);
+  /** @type {Element[]} */
+  let navPath = [];
+  /** @type {Element[] | null} */
+  let navPathBeforeEnter = null;
+  let navLastEnterAt = 0;
+  let navCardOpen = false;
+  let navReportedActive = false;
+  /** @type {HTMLElement | null} */
+  let navRing = null;
+  /** @type {HTMLElement | null} */
+  let navStatus = null;
+
+  // Screen readers hear where navigation landed, since the ring alone is visual.
+  function announceNav(focused) {
+    if (!navStatus) {
+      navStatus = document.createElement("div");
+      navStatus.className = "lavish-sr-only";
+      navStatus.setAttribute("role", "status");
+      ensureShadow().appendChild(navStatus);
+    }
+    if (!focused) {
+      navStatus.textContent = navReportedActive ? "Left keyboard navigation" : "";
+      return;
+    }
+    const text = String(/** @type {HTMLElement} */ (focused).innerText || focused.textContent || "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .slice(0, 80);
+    const tag = focused.tagName.toLowerCase();
+    navStatus.textContent =
+      (navCardOpen ? "Commenting on " : "Navigating ") + tag + (text ? ": " + text : "") + ", level " + navPath.length;
+  }
+
+  function navClassify(el) {
+    if (!(el instanceof Element)) return "skip";
+    const tag = el.tagName.toLowerCase();
+    if (NAV_SKIP_TAGS.has(tag)) return "skip";
+    if (isLavishUi(el) || isLavishAction(el) || isInteractiveControl(el)) return "skip";
+    const style = getComputedStyle(el);
+    if (style.display === "contents") return "transparent";
+    if (style.display === "none" || style.visibility === "hidden") return "skip";
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return "skip";
+    return NAV_LEAF_TAGS.has(tag) ? "leaf" : "target";
+  }
+
+  const navTree = {
+    roots: () => (document.body ? navRoots(document.body, navClassify) : []),
+    children: (node) => navChildren(node, navClassify),
+    // Start at the first group still on screen, so entering never jumps away from what the
+    // reviewer is reading.
+    entryIndex: (roots) => {
+      const index = roots.findIndex((root) => root.getBoundingClientRect().bottom > 0);
+      return index < 0 ? roots.length - 1 : index;
+    },
+  };
+
+  function placeNavRing() {
+    const focused = navPath[navPath.length - 1];
+    if (!navRing || !focused) return;
+    const rect = focused.getBoundingClientRect();
+    navRing.style.left = rect.left - 3 + "px";
+    navRing.style.top = rect.top - 3 + "px";
+    navRing.style.width = rect.width + 6 + "px";
+    navRing.style.height = rect.height + 6 + "px";
+  }
+
+  function setNavPath(path) {
+    navPath = path.filter((node) => node.isConnected);
+    const focused = navPath[navPath.length - 1];
+    if (!focused || navCardOpen) {
+      navRing?.remove();
+      navRing = null;
+    } else {
+      if (!navRing) {
+        navRing = document.createElement("div");
+        navRing.className = "lavish-nav-focus";
+        navRing.setAttribute("data-lavish-nav-focus", "");
+        ensureShadow().appendChild(navRing);
+      }
+      focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+      placeNavRing();
+    }
+    const active = navPath.length > 0;
+    if (active || navReportedActive) announceNav(focused);
+    if (!active) {
+      navPathBeforeEnter = null;
+      navLastEnterAt = 0;
+    }
+    if (active !== navReportedActive) {
+      navReportedActive = active;
+      postArtifactMessage("lavish:navState", { active });
+    }
+  }
+
+  function openNavCard() {
+    const focused = navPath[navPath.length - 1];
+    if (!focused) return;
+    showAnnotationCard(focused);
+    navCardOpen = true;
+    setNavPath(navPath);
+  }
+
+  // Returns whether the action was taken, so a key is only swallowed when it did something.
+  function handleNavAction(action) {
+    if (!annotationMode || activeCardContext) return false;
+    if (!["top-prev", "top-next", "prev", "next", "enter", "escape"].includes(action)) return false;
+    if (!navPath.length && action !== "top-prev" && action !== "top-next") return false;
+    if (navPath.some((node) => !node.isConnected)) navPath = [];
+    if (action === "enter") {
+      const now = Date.now();
+      // The first Enter descends at once so it never feels laggy; a second Enter inside the
+      // window undoes that step and opens the card on the element the pair started on.
+      if (navPathBeforeEnter && isDoubleEnter(navLastEnterAt, now, NAV_DOUBLE_ENTER_MS)) {
+        navPath = navPathBeforeEnter.filter((node) => node.isConnected);
+        navPathBeforeEnter = null;
+        navLastEnterAt = 0;
+        openNavCard();
+        return true;
+      }
+      navPathBeforeEnter = navPath;
+      navLastEnterAt = now;
+      setNavPath(stepNav(navPath, "descend", navTree));
+      return true;
+    }
+    navPathBeforeEnter = null;
+    navLastEnterAt = 0;
+    setNavPath(stepNav(navPath, action === "escape" ? "ascend" : action, navTree));
+    return true;
+  }
+
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      const target = /** @type {Element} */ (event.target);
+      if (isLavishUi(target) || isLavishAction(target) || isInteractiveControl(target)) return;
+      const action = navKeyAction(event, { active: navPath.length > 0, apple: isApplePlatform() });
+      if (!action) return;
+      // A held Enter must not turn into a double Enter.
+      if (action === "enter" && event.repeat) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (!handleNavAction(action)) return;
+      // The artifact's own key handlers (a slide deck paging on arrows) must not also act.
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  // Pointing takes over from the keyboard.
+  document.addEventListener(
+    "mousedown",
+    (event) => {
+      if (!navPath.length || isLavishUi(event.target)) return;
+      navCardOpen = false;
+      setNavPath([]);
+    },
+    true,
+  );
+  window.addEventListener("scroll", () => window.requestAnimationFrame(placeNavRing), { capture: true, passive: true });
+  window.addEventListener("resize", () => window.requestAnimationFrame(placeNavRing), { passive: true });
 
   setAnnotationMode(annotationMode);
   // Report the page default once; subsequent mode changes belong to the chrome.

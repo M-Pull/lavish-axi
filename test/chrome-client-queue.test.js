@@ -350,6 +350,10 @@ async function createChromeHarness({
       postedToFrame.push(message);
     },
   };
+  frame.focusCount = 0;
+  frame.focus = () => {
+    frame.focusCount += 1;
+  };
   // The served chrome nests these inside the composer, and drag handling reads
   // that containment to decide whether a pointer actually left the drop target.
   for (const childId of ["chatInput", "chatAttachments", "chatAttachInput", "chatAttach"]) {
@@ -640,12 +644,19 @@ async function createChromeHarness({
         shiftKey: false,
         isComposing: false,
         defaultPrevented: false,
+        propagationStopped: false,
         ...eventProps,
         preventDefault() {
           this.defaultPrevented = true;
         },
+        stopPropagation() {
+          this.propagationStopped = true;
+        },
       };
-      for (const { handler } of handlers) handler(event);
+      for (const { handler } of handlers) {
+        if (event.propagationStopped) break;
+        handler(event);
+      }
       return event;
     },
     dispatchDocumentEvent(type, eventProps = {}) {
@@ -6192,6 +6203,49 @@ test("Cmd/Ctrl+I toggles annotation mode from the chrome document, regardless of
   assert.equal(chrome.element("annotation")["aria-pressed"], "true");
   assert.equal(chrome.postedToFrame.at(-1).type, "lavish:setAnnotationMode");
   assert.equal(chrome.postedToFrame.at(-1).enabled, true);
+});
+
+test("the chrome forwards keyboard navigation keys to the artifact and focuses it", async () => {
+  const chrome = await createChromeHarness();
+  const navKeys = () => chrome.postedToFrame.filter((message) => message.type === "lavish:navKey");
+
+  // Unmodified keys are not navigation until the artifact reports navigation active.
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "ArrowDown" }).defaultPrevented, false);
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter" }).defaultPrevented, false);
+  assert.equal(navKeys().length, 0);
+
+  // Off Apple platforms the entry chord is Ctrl+Arrow; Meta+Arrow stays native.
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "ArrowDown", metaKey: true }).defaultPrevented, false);
+  const entry = chrome.dispatchDocumentKeydown({ key: "ArrowDown", ctrlKey: true });
+  assert.equal(entry.defaultPrevented, true);
+  assert.equal(navKeys().at(-1).action, "top-next");
+  assert.equal(chrome.element("artifact").focusCount, 1);
+
+  chrome.sendFrameMessage({ type: "lavish:navState", active: true, artifact_load_token: chrome.artifactLoadToken() });
+  for (const [key, action] of [
+    ["ArrowUp", "prev"],
+    ["ArrowRight", "next"],
+    ["Enter", "enter"],
+    ["Escape", "escape"],
+  ]) {
+    const event = chrome.dispatchDocumentKeydown({ key });
+    assert.equal(event.defaultPrevented, true, key);
+    assert.equal(navKeys().at(-1).action, action, key);
+  }
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter", shiftKey: true }).defaultPrevented, false);
+
+  // The composer and native controls keep their keys, even while navigating.
+  const composer = { closest: (selector) => (selector.includes("textarea") ? composer : null) };
+  const count = navKeys().length;
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "ArrowDown", target: composer }).defaultPrevented, false);
+  assert.equal(
+    chrome.dispatchDocumentKeydown({ key: "ArrowDown", ctrlKey: true, target: composer }).defaultPrevented,
+    false,
+  );
+  assert.equal(navKeys().length, count);
+
+  chrome.sendFrameMessage({ type: "lavish:navState", active: false, artifact_load_token: chrome.artifactLoadToken() });
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "ArrowDown" }).defaultPrevented, false);
 });
 
 test("plain 'i' and other modifier combos do not toggle annotation mode", async () => {
