@@ -19,12 +19,13 @@ const servedChromeIds = new Set(
 
 const SERVED_TAB_ICON = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>";
 
-/** @typedef {{ key: string, file: string, layoutGateEnabled?: boolean, layoutGateMaxHoldMs?: number, modeToggleHotkeyKey?: string, initialChat?: any[], initialChatAckIds?: string[], initialChatRevision?: number, initialLayoutWarnings?: any[], chromeLoadToken?: string, initialArtifactRevision?: number, initialArtifactLoadToken?: string, initialArtifactLoadSequence?: number, attachmentMaxBytes?: number, attachmentMaxCount?: number, attachmentAcceptedMime?: string[], initialEnded?: boolean, initialEndedBy?: string | null, revisionPalette?: { hex: string, borderStyle: string, pattern: string }[] }} HarnessSessionData */
+/** @typedef {{ key: string, file: string, layoutGateEnabled?: boolean, layoutGateMaxHoldMs?: number, modeToggleHotkeyKey?: string, navDoubleEnterMs?: number, initialChat?: any[], initialChatAckIds?: string[], initialChatRevision?: number, initialLayoutWarnings?: any[], chromeLoadToken?: string, initialArtifactRevision?: number, initialArtifactLoadToken?: string, initialArtifactLoadSequence?: number, attachmentMaxBytes?: number, attachmentMaxCount?: number, attachmentAcceptedMime?: string[], initialEnded?: boolean, initialEndedBy?: string | null, revisionPalette?: { hex: string, borderStyle: string, pattern: string }[] }} HarnessSessionData */
 /** @type {HarnessSessionData} */
 const defaultSessionData = {
   key: "abc",
   file: "/tmp/artifact.html",
   modeToggleHotkeyKey: "i",
+  navDoubleEnterMs: 400,
   attachmentAcceptedMime: ["image/png", "image/jpeg", "image/webp"],
 };
 
@@ -6223,8 +6224,10 @@ test("the chrome forwards keyboard navigation keys to the artifact and focuses i
 
   chrome.sendFrameMessage({ type: "lavish:navState", active: true, artifact_load_token: chrome.artifactLoadToken() });
   for (const [key, action] of [
-    ["ArrowUp", "prev"],
-    ["ArrowRight", "next"],
+    ["ArrowUp", "up"],
+    ["ArrowLeft", "back"],
+    ["ArrowRight", "forward"],
+    ["ArrowDown", "next"],
     ["Enter", "enter"],
     ["Escape", "escape"],
   ]) {
@@ -6246,6 +6249,88 @@ test("the chrome forwards keyboard navigation keys to the artifact and focuses i
 
   chrome.sendFrameMessage({ type: "lavish:navState", active: false, artifact_load_token: chrome.artifactLoadToken() });
   assert.equal(chrome.dispatchDocumentKeydown({ key: "ArrowDown" }).defaultPrevented, false);
+});
+
+test("a double Enter in the chrome starts keyboard navigation in the artifact", async () => {
+  const chrome = await createChromeHarness({ fakeClock: true });
+  const navKeys = () => chrome.postedToFrame.filter((message) => message.type === "lavish:navKey");
+
+  // A lone Enter is left alone: nothing is swallowed, forwarded, or focused.
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter" }).defaultPrevented, false);
+  assert.equal(navKeys().length, 0);
+  assert.equal(chrome.element("artifact").focusCount, 0);
+
+  // A second Enter after the window is another lone Enter.
+  chrome.advanceClock(1000);
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter" }).defaultPrevented, false);
+  assert.equal(navKeys().length, 0);
+
+  // A second Enter inside the window starts navigation and moves focus into the artifact.
+  chrome.advanceClock(150);
+  const second = chrome.dispatchDocumentKeydown({ key: "Enter" });
+  assert.equal(second.defaultPrevented, true);
+  assert.equal(navKeys().at(-1).action, "start");
+  assert.equal(chrome.element("artifact").focusCount, 1);
+
+  // The pair is spent: a third quick Enter does not start again.
+  chrome.advanceClock(150);
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter" }).defaultPrevented, false);
+  assert.equal(navKeys().length, 1);
+
+  // A held Enter never pairs with itself.
+  chrome.advanceClock(1000);
+  chrome.dispatchDocumentKeydown({ key: "Enter" });
+  chrome.advanceClock(50);
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter", repeat: true }).defaultPrevented, false);
+  assert.equal(navKeys().length, 1);
+
+  // The composer keeps its Enter.
+  chrome.advanceClock(1000);
+  const composer = { closest: (selector) => (selector.includes("textarea") ? composer : null) };
+  chrome.dispatchDocumentKeydown({ key: "Enter", target: composer });
+  chrome.advanceClock(50);
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter", target: composer }).defaultPrevented, false);
+  assert.equal(navKeys().length, 1);
+});
+
+test("the chrome forwards i/j/k/l and Space as navigation keys only while navigating", async () => {
+  const chrome = await createChromeHarness();
+  const navKeys = () => chrome.postedToFrame.filter((message) => message.type === "lavish:navKey");
+
+  for (const key of ["i", "j", "k", "l", " "]) {
+    assert.equal(chrome.dispatchDocumentKeydown({ key }).defaultPrevented, false, key);
+  }
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter", metaKey: true }).defaultPrevented, false);
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter", ctrlKey: true }).defaultPrevented, false);
+  assert.equal(navKeys().length, 0);
+
+  chrome.sendFrameMessage({ type: "lavish:navState", active: true, artifact_load_token: chrome.artifactLoadToken() });
+  for (const [key, action] of [
+    ["i", "up"],
+    ["I", "up"],
+    ["j", "back"],
+    ["k", "next"],
+    ["l", "forward"],
+    ["L", "forward"],
+    [" ", "escape"],
+  ]) {
+    const event = chrome.dispatchDocumentKeydown({ key });
+    assert.equal(event.defaultPrevented, true, key);
+    assert.equal(navKeys().at(-1).action, action, key);
+  }
+  for (const mods of [{ metaKey: true }, { ctrlKey: true }]) {
+    const event = chrome.dispatchDocumentKeydown({ key: "Enter", ...mods });
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(navKeys().at(-1).action, "send");
+  }
+  const count = navKeys().length;
+  const held = chrome.dispatchDocumentKeydown({ key: "Enter", metaKey: true, repeat: true });
+  assert.equal(held.defaultPrevented, true, "a held send is swallowed");
+  assert.equal(navKeys().length, count, "and sends only once");
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "Enter", metaKey: true, shiftKey: true }).defaultPrevented, false);
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "l", metaKey: true }).defaultPrevented, false);
+  assert.equal(chrome.dispatchDocumentKeydown({ key: "k", ctrlKey: true }).defaultPrevented, false);
+  assert.equal(navKeys().length, count);
 });
 
 test("plain 'i' and other modifier combos do not toggle annotation mode", async () => {

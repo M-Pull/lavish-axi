@@ -11,18 +11,28 @@ export function isNavEntryKeyEvent(event, apple) {
   return apple ? !!event.metaKey && !event.ctrlKey : !!event.ctrlKey && !event.metaKey;
 }
 
-// The action a keydown asks for. Unmodified keys map to an action only while navigation is
-// active, so entering always needs the modifier.
+// The action a keydown asks for. While navigation is active the plain arrows, or i/j/k/l as the
+// same cluster under the right hand, each have their own move: Up is "up", Down is "next", Left
+// is "back", and Right is "forward" (see `stepNav`). Enter steps in, Escape or Space steps out,
+// and Cmd+Enter or Ctrl+Enter is "send". Outside navigation the only plain key with a meaning is
+// Enter, and only as "entry-enter": a candidate the caller pairs into the entry double Enter,
+// never swallowing the first one.
 export function navKeyAction(event, { active, apple }) {
   if (isNavEntryKeyEvent(event, apple)) {
     return event.key === "ArrowUp" || event.key === "ArrowLeft" ? "top-prev" : "top-next";
   }
-  if (!active || !event) return null;
-  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return null;
-  if (event.key === "ArrowDown" || event.key === "ArrowRight") return "next";
-  if (event.key === "ArrowUp" || event.key === "ArrowLeft") return "prev";
-  if (event.key === "Enter") return "enter";
-  if (event.key === "Escape") return "escape";
+  if (!event || event.altKey || event.shiftKey || event.isComposing) return null;
+  // Either modifier, matching the annotation card's own send shortcut.
+  if (event.metaKey || event.ctrlKey) return active && event.key === "Enter" ? "send" : null;
+  if (!active) return event.key === "Enter" ? "entry-enter" : null;
+  // Lowercased so Caps Lock does not disable the letter keys.
+  const key = String(event.key || "").length === 1 ? String(event.key).toLowerCase() : String(event.key || "");
+  if (key === "ArrowUp" || key === "i") return "up";
+  if (key === "ArrowDown" || key === "k") return "next";
+  if (key === "ArrowLeft" || key === "j") return "back";
+  if (key === "ArrowRight" || key === "l") return "forward";
+  if (key === "Enter") return "enter";
+  if (key === "Escape" || key === " ") return "escape";
   return null;
 }
 
@@ -70,16 +80,84 @@ export function navRoots(body, classify) {
   return roots;
 }
 
+// Which sibling box sits beside `rects[index]` on `side`: "left" or "right" in the same row, or
+// "above" in the same column. It is the nearest one that lies wholly past the middle of the
+// focused box along the direction of travel and shares at least half of the smaller box's extent
+// across it. Answers its index, or -1. Markup cannot tell a row of cards from a stack of blocks;
+// rendered boxes can.
+export function navRectBeside(rects, index, side) {
+  const from = rects[index];
+  if (!from) return -1;
+  const vertical = side === "above";
+  const forward = side === "right";
+  // [start, end] along the direction of travel, then [low, high] across it.
+  const span = (rect) =>
+    vertical ? [rect.top, rect.bottom, rect.left, rect.right] : [rect.left, rect.right, rect.top, rect.bottom];
+  const [fromStart, fromEnd, fromLow, fromHigh] = span(from);
+  const middle = (fromStart + fromEnd) / 2;
+  let best = -1;
+  let bestEdge = 0;
+  for (let i = 0; i < rects.length; i += 1) {
+    if (i === index || !rects[i]) continue;
+    const [start, end, low, high] = span(rects[i]);
+    const smaller = Math.min(fromHigh - fromLow, high - low);
+    const shared = Math.min(fromHigh, high) - Math.max(fromLow, low);
+    if (smaller <= 0 || shared < smaller / 2) continue;
+    if (forward ? start < middle : end > middle) continue;
+    const edge = forward ? start : end;
+    if (best < 0 || (forward ? edge < bestEdge : edge > bestEdge)) {
+      best = i;
+      bestEdge = edge;
+    }
+  }
+  return best;
+}
+
+// The index of the leftmost box in the row `kids[0]` sits in, or -1 when nothing is beside it: a
+// stack, or an only child. `beside` is `tree.beside`.
+export function navRowStart(kids, beside) {
+  if (kids.length < 2) return -1;
+  let start = 0;
+  for (let steps = 0; steps < kids.length; steps += 1) {
+    const left = beside(kids, start, "left");
+    if (!kids[left]) break;
+    start = left;
+  }
+  return start > 0 || kids[beside(kids, 0, "right")] ? start : -1;
+}
+
+// The element that follows `path`'s last one in document order without stepping into it: its next
+// sibling, or the next sibling of the nearest ancestor that has one. Null at the end of the page.
+export function navAfter(path, tree) {
+  for (let depth = path.length; depth >= 1; depth -= 1) {
+    const siblings = depth > 1 ? tree.children(path[depth - 2]) : tree.roots();
+    const index = siblings.indexOf(path[depth - 1]);
+    if (index >= 0 && index + 1 < siblings.length) return [...path.slice(0, depth - 1), siblings[index + 1]];
+  }
+  return null;
+}
+
 // `path` runs from a top-level group down to the focused element; an empty path is "not
-// navigating". `tree` supplies `roots()`, `children(node)`, and optionally `entryIndex(roots)`.
+// navigating". `tree` supplies `roots()`, `children(node)`, and optionally `entryIndex(roots)`
+// and `beside(siblings, index, side)`, the index of the sibling rendered on that side or -1.
+//
+// The directional moves, none of which ever leaves navigation, and only "forward" ever steps in:
+// - "up" moves to the box above; with nothing there it climbs to the parent.
+// - "next" follows document order, continuing past a last sibling through `navAfter`.
+// - "forward" moves to the box on the right; with nothing there it steps into the focused element
+//   when its children are a row, stays put at the right end of a row, and from a stack climbs and
+//   takes the element after the parent.
+// - "back" moves to the box on the left; with nothing there it climbs to the parent.
 export function stepNav(path, action, tree) {
   const roots = tree.roots();
   if (!roots.length) return [];
-  if (action === "top-prev" || action === "top-next") {
+  if (action === "start" || action === "top-prev" || action === "top-next") {
     if (!path.length) {
       const entry = tree.entryIndex ? tree.entryIndex(roots) : 0;
       return [roots[Math.min(Math.max(entry, 0), roots.length - 1)]];
     }
+    // "start" only ever enters, so a late one never moves a navigation already under way.
+    if (action === "start") return path;
     const index = roots.indexOf(path[0]);
     if (index < 0) return [roots[0]];
     const next = Math.min(Math.max(index + (action === "top-next" ? 1 : -1), 0), roots.length - 1);
@@ -92,13 +170,27 @@ export function stepNav(path, action, tree) {
     const kids = tree.children(focused);
     return kids.length ? [...path, kids[0]] : path;
   }
-  if (action === "prev" || action === "next") {
+  if (action === "next" || action === "forward" || action === "back" || action === "up") {
     const siblings = path.length > 1 ? tree.children(path[path.length - 2]) : roots;
     if (!siblings.length) return path.slice(0, -1);
     const index = siblings.indexOf(focused);
     if (index < 0) return [...path.slice(0, -1), siblings[0]];
-    const next = Math.min(Math.max(index + (action === "next" ? 1 : -1), 0), siblings.length - 1);
-    return [...path.slice(0, -1), siblings[next]];
+    if (action === "next") return navAfter(path, tree) || path;
+    // Without geometry the neighbour in document order stands in for the box on that side.
+    const side = action === "forward" ? "right" : action === "back" ? "left" : "above";
+    const beside = tree.beside ? tree.beside(siblings, index, side) : index + (side === "right" ? 1 : -1);
+    if (siblings[beside]) return [...path.slice(0, -1), siblings[beside]];
+    // Right on a row with nothing beside it means "walk this row", so it steps in.
+    if (side === "right" && tree.beside) {
+      const kids = tree.children(focused);
+      const start = navRowStart(kids, tree.beside);
+      if (start >= 0) return [...path, kids[start]];
+      // The right end of a row is a wall: Right stays there and never jumps to another group.
+      if (siblings[tree.beside(siblings, index, "left")]) return path;
+    }
+    if (path.length < 2) return path;
+    const parent = path.slice(0, -1);
+    return side === "right" ? navAfter(parent, tree) || path : parent;
   }
   return path;
 }

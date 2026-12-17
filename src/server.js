@@ -29,6 +29,7 @@ import {
   partitionDroppedFiles,
   planClipboardPaste,
   MODE_TOGGLE_HOTKEY_KEY,
+  NAV_DOUBLE_ENTER_MS,
 } from "./artifact-sdk.js";
 import {
   activeLayoutWarningCount,
@@ -3101,6 +3102,7 @@ export function createChromeHtml(
     chromeLoadToken,
     layoutGateEnabled,
     modeToggleHotkeyKey: MODE_TOGGLE_HOTKEY_KEY,
+    navDoubleEnterMs: NAV_DOUBLE_ENTER_MS,
     attachmentMaxBytes,
     attachmentMaxCount,
     attachmentAcceptedMime: acceptedMime,
@@ -3210,6 +3212,7 @@ const artifactLoadToken=${JSON.stringify(loadToken)};
 const deriveQueueKey=${deriveLavishQueueKey.toString()};
 const isNativeInteractiveControl=${isNativeInteractiveControl.toString()};
 const MODE_TOGGLE_HOTKEY_KEY=${JSON.stringify(MODE_TOGGLE_HOTKEY_KEY)};
+const NAV_DOUBLE_ENTER_MS=${JSON.stringify(NAV_DOUBLE_ENTER_MS)};
 const isModeToggleHotkeyEvent=${isModeToggleHotkeyEvent.toString()};
 const classifySevereTextOverflow=${classifySevereTextOverflow.toString()};
 const classifyMaterialRectEscape=${classifyMaterialRectEscape.toString()};

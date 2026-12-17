@@ -1,13 +1,17 @@
 /* global CSS, Element, MutationObserver, ResizeObserver, document, getComputedStyle, parent, window */
 
 import { readArtifactRevisions } from "./artifact-revisions.js";
-import { isDoubleEnter, navChildren, navKeyAction, navRoots, stepNav } from "./keyboard-nav.js";
+import { isDoubleEnter, navChildren, navKeyAction, navRectBeside, navRoots, stepNav } from "./keyboard-nav.js";
 import * as mermaidHelpers from "./mermaid-node.js";
 import { tableCellTarget } from "./table-cell.js";
 
 export const LAVISH_INTERNAL_QUEUE_KEY = "_lavishQueueKey";
 
 export const MODE_TOGGLE_HOTKEY_KEY = "i";
+
+// How close two Enters must be to count as a double Enter, both to start keyboard navigation and
+// to open the annotation card from it. The chrome reads the same number from its session data.
+export const NAV_DOUBLE_ENTER_MS = 400;
 
 export function isModeToggleHotkeyEvent(event) {
   if (event.shiftKey || event.altKey) return false;
@@ -2769,12 +2773,12 @@ export function createArtifactSdk(
     true,
   );
 
-  // Keyboard navigation over the same elements a click annotates. Cmd+Arrow (Ctrl+Arrow off
-  // Apple platforms) enters it; plain arrows, Enter, and Esc act only while it is active. A double
-  // Enter opens the ordinary annotation card on the focused element. Capture phase so it works
-  // wherever focus sits in the artifact, except in Lavish UI, native controls, editable regions,
-  // and data-lavish-action elements, which keep their keys.
-  const NAV_DOUBLE_ENTER_MS = 400;
+  // Keyboard navigation over the same elements a click annotates. A double Enter or Cmd+Arrow
+  // (Ctrl+Arrow off Apple platforms) enters it; plain arrows or i/j/k/l, Enter, and Esc or Space
+  // act only while it is active, where Cmd+Enter or Ctrl+Enter also sends the queued notes. A
+  // double Enter while navigating opens the ordinary annotation card on the focused element.
+  // Capture phase so it works wherever focus sits in the artifact, except in Lavish UI, native
+  // controls, editable regions, and data-lavish-action elements, which keep their keys.
   const NAV_SKIP_TAGS = new Set([
     "script",
     "style",
@@ -2805,6 +2809,8 @@ export function createArtifactSdk(
   /** @type {Element[] | null} */
   let navPathBeforeEnter = null;
   let navLastEnterAt = 0;
+  // The last lone Enter pressed outside navigation, the first half of an entry double Enter.
+  let navEntryEnterAt = 0;
   let navCardOpen = false;
   let navReportedActive = false;
   /** @type {HTMLElement | null} */
@@ -2855,6 +2861,13 @@ export function createArtifactSdk(
       const index = roots.findIndex((root) => root.getBoundingClientRect().bottom > 0);
       return index < 0 ? roots.length - 1 : index;
     },
+    // Left, Right, and Up go by what is rendered beside the focused element, not by markup order.
+    beside: (siblings, index, side) =>
+      navRectBeside(
+        siblings.map((sibling) => sibling.getBoundingClientRect()),
+        index,
+        side,
+      ),
   };
 
   function placeNavRing() {
@@ -2906,8 +2919,11 @@ export function createArtifactSdk(
   // Returns whether the action was taken, so a key is only swallowed when it did something.
   function handleNavAction(action) {
     if (!annotationMode || activeCardContext) return false;
-    if (!["top-prev", "top-next", "prev", "next", "enter", "escape"].includes(action)) return false;
-    if (!navPath.length && action !== "top-prev" && action !== "top-next") return false;
+    if (!["start", "top-prev", "top-next", "up", "next", "back", "forward", "enter", "escape", "send"].includes(action))
+      return false;
+    // "start" only enters, and every other move but the top-level pair needs a navigation under way.
+    if (action === "start" ? navPath.length > 0 : !navPath.length && action !== "top-prev" && action !== "top-next")
+      return false;
     if (navPath.some((node) => !node.isConnected)) navPath = [];
     if (action === "enter") {
       const now = Date.now();
@@ -2927,6 +2943,11 @@ export function createArtifactSdk(
     }
     navPathBeforeEnter = null;
     navLastEnterAt = 0;
+    // Sending hands the queued notes to the agent and leaves navigation exactly where it is.
+    if (action === "send") {
+      sendQueuedPrompts();
+      return true;
+    }
     setNavPath(stepNav(navPath, action === "escape" ? "ascend" : action, navTree));
     return true;
   }
@@ -2938,8 +2959,23 @@ export function createArtifactSdk(
       if (isLavishUi(target) || isLavishAction(target) || isInteractiveControl(target)) return;
       const action = navKeyAction(event, { active: navPath.length > 0, apple: isApplePlatform() });
       if (!action) return;
-      // A held Enter must not turn into a double Enter.
-      if (action === "enter" && event.repeat) {
+      if (action === "entry-enter") {
+        // The first Enter of the pair is never swallowed, so a lone Enter still reaches the
+        // artifact. A held Enter never pairs with itself.
+        if (event.repeat) return;
+        const now = Date.now();
+        if (!isDoubleEnter(navEntryEnterAt, now, NAV_DOUBLE_ENTER_MS)) {
+          navEntryEnterAt = now;
+          return;
+        }
+        navEntryEnterAt = 0;
+        if (!handleNavAction("start")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      // A held Enter must not turn into a double Enter, nor a held send into a second send.
+      if ((action === "enter" || action === "send") && event.repeat) {
         event.preventDefault();
         event.stopPropagation();
         return;

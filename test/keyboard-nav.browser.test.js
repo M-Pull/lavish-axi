@@ -43,6 +43,9 @@ const ARTIFACT_HTML = `<!doctype html>
 <p id="slide">Slide 1</p>
 <section><h2>First group</h2><p>Alpha paragraph</p><p>Beta paragraph</p></section>
 <section><h2>Second group</h2><p>Gamma paragraph</p><button type="button">Native button</button></section>
+<section><h2>Third group</h2><p>Lead text <strong>Only child <em>Deep leaf</em></strong></p></section>
+<div style="display:flex;gap:12px"><div>Card one</div><div>Card two <b>Bold bit</b> tail</div></div>
+<p>Closing note</p>
 <script>
 var slide = 1;
 document.addEventListener("keydown", function (event) {
@@ -96,6 +99,8 @@ test(
       return line.trim().split(/\s+/)[0].replace(/^uid=/, "");
     };
     const modifier = process.platform === "darwin" ? "Meta" : "Control";
+    /** @type {string} */
+    let snap;
 
     try {
       const artifact = path.join(temp, "nav.html");
@@ -111,16 +116,34 @@ test(
       browser("click", `@${uidOf(browser("snapshot"), /textbox "Write a message/)}`);
       assert.equal(status(browser("press", `${modifier}+ArrowDown`)), "");
 
+      // A double Enter in the chrome starts navigation too, and Space at the top level leaves it.
+      browser("eval", "() => document.activeElement.blur()");
+      assert.equal(status(browser("press", "Enter")), "", "a lone Enter does not start navigation");
+      snap = script(
+        'await page.wait(600); await page.press("Enter"); await page.press("Enter"); await page.wait(300); console.log(await page.snapshot());',
+      );
+      assert.match(status(snap), /Navigating p: Slide 1, level 1/);
+      assert.match(status(browser("press", "Space")), /Left keyboard navigation/);
+
       // Entered from the chrome, focus moves into the artifact and lands on the first group.
       browser("eval", "() => document.activeElement.blur()");
       assert.match(status(browser("press", `${modifier}+ArrowDown`)), /Navigating p: Slide 1, level 1/);
-      let snap = browser("press", "ArrowRight");
-      assert.match(status(snap), /Navigating section: First group/);
+      // The first top-level group has nothing beside or above it and no parent to climb to, so
+      // Right, Left, and Up stay put there, and none of them reaches the artifact's own arrow
+      // handler or leaves navigation.
+      snap = browser("press", "ArrowRight");
+      assert.match(status(snap), /Navigating p: Slide 1, level 1/);
       assert.match(snap, /"Slide 1"/, "plain arrows in navigation never reach the artifact");
+      assert.match(status(browser("press", "ArrowUp")), /Navigating p: Slide 1, level 1/);
+      assert.match(status(browser("press", "ArrowLeft")), /Navigating p: Slide 1, level 1/);
+      assert.match(status(browser("press", "ArrowDown")), /Navigating section: First group/);
       assert.match(status(browser("press", `${modifier}+ArrowDown`)), /Navigating section: Second group/);
       assert.match(status(browser("press", `${modifier}+ArrowUp`)), /Navigating section: First group/);
+      // The top-level groups are a stack, so Up walks back through them.
+      assert.match(status(browser("press", "ArrowUp")), /Navigating p: Slide 1, level 1/);
+      assert.match(status(browser("press", "ArrowDown")), /Navigating section: First group/);
 
-      // Enter descends one level, arrows walk siblings, Esc climbs back.
+      // Enter descends one level, Down walks siblings, Esc climbs back.
       assert.match(status(browser("press", "Enter")), /Navigating h2: First group, level 2/);
       assert.match(status(browser("press", "ArrowDown")), /Navigating p: Alpha paragraph, level 2/);
 
@@ -141,6 +164,11 @@ test(
       assert.doesNotMatch(snap, /textbox "Tell the agent/);
       assert.match(snap, /first line\n\s*second line/, "Shift+Enter kept a newline in the queued note");
 
+      // Cmd/Ctrl+Enter sends the queued note to the agent and navigation stays where it was.
+      snap = browser("press", `${modifier}+Enter`);
+      assert.match(status(snap), /Navigating p: Alpha paragraph, level 2/);
+      assert.doesNotMatch(snap, /"QUEUED"/);
+
       // Ready for arrows and Enter again; Esc in the card closes it unsent.
       assert.match(status(browser("press", "ArrowDown")), /Navigating p: Beta paragraph, level 2/);
       snap = script(
@@ -157,6 +185,71 @@ test(
       );
       assert.match(status(browser("press", "Escape")), /Left keyboard navigation/);
       assert.match(browser("press", "ArrowRight"), /"Slide 2"/);
+
+      // A double Enter inside the artifact starts navigation again; i/j/k/l act as the arrows.
+      snap = script(
+        'await page.wait(600); await page.press("Enter"); await page.press("Enter"); await page.wait(300); console.log(await page.snapshot());',
+      );
+      assert.match(status(snap), /Navigating p: Slide 2, level 1/);
+
+      // Down follows document order and continues past the last sibling into the next group.
+      assert.match(status(browser("press", "k")), /Navigating section: First group/);
+      assert.match(status(browser("press", "Enter")), /Navigating h2: First group, level 2/);
+      assert.match(status(browser("press", "k")), /Navigating p: Alpha paragraph, level 2/);
+      assert.match(status(browser("press", "k")), /Navigating p: Beta paragraph, level 2/);
+      assert.match(status(browser("press", "k")), /Navigating section: Second group/);
+
+      // Up walks back through a stack and climbs to the parent from its first block.
+      assert.match(status(browser("press", "Enter")), /Navigating h2: Second group, level 2/);
+      assert.match(status(browser("press", "k")), /Navigating p: Gamma paragraph, level 2/);
+      assert.match(status(browser("press", "i")), /Navigating h2: Second group, level 2/);
+      assert.match(status(browser("press", "i")), /Navigating section: Second group/);
+
+      // In a stack nothing sits beside a block: Left climbs to the parent, and Right climbs and
+      // takes the element after the parent.
+      assert.match(status(browser("press", "Enter")), /Navigating h2: Second group, level 2/);
+      assert.match(status(browser("press", "j")), /Navigating section: Second group/);
+      assert.match(status(browser("press", "Enter")), /Navigating h2: Second group, level 2/);
+      assert.match(status(browser("press", "l")), /Navigating section: Third group/);
+
+      // In a row, Left and Right move between the boxes; Left climbs from its first box.
+      assert.match(status(browser("press", "k")), /Navigating div: Card one Card two Bold bit tail, level 1/);
+      assert.match(status(browser("press", "Enter")), /Navigating div: Card one, level 2/);
+      assert.match(status(browser("press", "l")), /Navigating div: Card two Bold bit tail, level 2/);
+      assert.match(status(browser("press", "j")), /Navigating div: Card one, level 2/);
+      assert.match(status(browser("press", "l")), /Navigating div: Card two Bold bit tail, level 2/);
+      assert.match(
+        status(browser("press", "i")),
+        /Navigating div: Card one Card two Bold bit tail, level 1/,
+        "nothing sits above a card in a row, so Up climbs",
+      );
+      assert.match(status(browser("press", "Enter")), /Navigating div: Card one, level 2/);
+      assert.match(status(browser("press", "j")), /Navigating div: Card one Card two Bold bit tail, level 1/);
+      assert.match(
+        status(browser("press", "ArrowRight")),
+        /Navigating div: Card one, level 2/,
+        "Right on a row with nothing beside it steps into the row",
+      );
+      assert.match(status(browser("press", "ArrowRight")), /Navigating div: Card two Bold bit tail, level 2/);
+      assert.match(
+        status(browser("press", "ArrowRight")),
+        /Navigating div: Card two Bold bit tail, level 2/,
+        "the right end of a row stays put",
+      );
+      assert.match(status(browser("press", "Enter")), /Navigating b: Bold bit, level 3/);
+      assert.match(
+        status(browser("press", "ArrowRight")),
+        /Navigating p: Closing note, level 1/,
+        "from a stack, Right keeps climbing until a level has a next element",
+      );
+
+      // The end of the page stays put, and Space at the top level leaves navigation.
+      snap = browser("press", "ArrowDown");
+      assert.match(status(snap), /Navigating p: Closing note, level 1/);
+      snap = browser("press", "ArrowRight");
+      assert.match(status(snap), /Navigating p: Closing note, level 1/);
+      assert.match(snap, /"Slide 2"/, "a key with nowhere to go still never reaches the artifact");
+      assert.match(status(browser("press", "Space")), /Left keyboard navigation/);
     } finally {
       run(process.execPath, ["bin/lavish-axi.js", "stop", "--port", String(port)], lavishEnv, 15_000);
       run("chrome-devtools-axi", ["stop"], chromeEnv);

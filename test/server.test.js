@@ -13,6 +13,7 @@ import WebSocket from "ws";
 process.env.LAVISH_AXI_HOST = "127.0.0.1";
 process.env.LAVISH_AXI_LINK_HOST = "127.0.0.1";
 
+import { NAV_DOUBLE_ENTER_MS } from "../src/artifact-sdk.js";
 import {
   allowsAllHosts,
   buildAllowedHostnames,
@@ -693,6 +694,17 @@ test("chrome client toggles annotation mode via Cmd/Ctrl+I and on request from t
     js,
     /document\.addEventListener\(\s*"keydown",\s*\(event\) => \{\s*if \(!isModeToggleHotkeyEvent\(event\)\) return;\s*event\.preventDefault\(\);\s*toggleAnnotationMode\(\);\s*\},\s*true,?\s*\);/,
   );
+});
+
+test("the double-Enter window is one number shared by the artifact SDK and the chrome", async () => {
+  const html = createChromeHtml({ key: "abc", file: "/tmp/artifact.html" });
+  const js = await chromeClientSource();
+  const sdk = createSdkJs("abc");
+
+  assert.match(html, new RegExp(`"navDoubleEnterMs":${NAV_DOUBLE_ENTER_MS}[,}]`));
+  assert.match(js, /const NAV_DOUBLE_ENTER_MS = Number\(sessionData\.navDoubleEnterMs\) \|\| 0;/);
+  assert.match(sdk, new RegExp(`const NAV_DOUBLE_ENTER_MS=${NAV_DOUBLE_ENTER_MS};`));
+  assert.equal((sdk.match(/const NAV_DOUBLE_ENTER_MS\b/g) || []).length, 1);
 });
 
 test("the annotate switch exposes the mode toggle hotkey as a discoverable tooltip", () => {

@@ -26,6 +26,7 @@ const initialChat = Array.isArray(sessionData.initialChat) ? sessionData.initial
 const initialChatAckIds = Array.isArray(sessionData.initialChatAckIds) ? sessionData.initialChatAckIds : [];
 const initialChatRevision = parseChatRevision(sessionData.initialChatRevision) || 0;
 const MODE_TOGGLE_HOTKEY_KEY = String(sessionData.modeToggleHotkeyKey || "").toLowerCase();
+const NAV_DOUBLE_ENTER_MS = Number(sessionData.navDoubleEnterMs) || 0;
 const attachmentMaxBytes = Number(sessionData.attachmentMaxBytes) || 0;
 const attachmentMaxCount = Number(sessionData.attachmentMaxCount) || 4;
 // Threaded from the server's single accepted-image list, which also drives the
@@ -105,20 +106,27 @@ function isModeToggleHotkeyEvent(event) {
 }
 
 // Keyboard navigation over artifact elements lives in the SDK, which owns the artifact DOM. The
-// chrome only forwards the keys while its own document has focus: the entry chord always, and the
-// plain navigation keys only while the SDK reports navigation active. Mirrors `navKeyAction` in
-// src/keyboard-nav.js.
+// chrome only forwards the keys while its own document has focus: the entry chord always, the
+// plain navigation keys only while the SDK reports navigation active, and outside navigation a
+// plain Enter only as "entry-enter", the candidate its listener pairs into the entry double
+// Enter. Mirrors `navKeyAction` in src/keyboard-nav.js.
 function chromeNavKeyAction(event, active) {
   if (event.altKey || event.shiftKey || event.isComposing) return null;
-  const arrow = /^Arrow(Up|Down|Left|Right)$/.test(String(event.key || ""));
-  const back = event.key === "ArrowUp" || event.key === "ArrowLeft";
+  const raw = String(event.key || "");
+  const key = raw.length === 1 ? raw.toLowerCase() : raw;
+  const arrow = /^Arrow(Up|Down|Left|Right)$/.test(key);
+  const back = key === "ArrowUp" || key === "ArrowLeft";
   const apple = /Mac|iP(hone|ad|od)/.test(String(window.navigator?.platform || ""));
   const entry = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (arrow && entry) return back ? "top-prev" : "top-next";
-  if (!active || event.metaKey || event.ctrlKey) return null;
-  if (arrow) return back ? "prev" : "next";
-  if (event.key === "Enter") return "enter";
-  if (event.key === "Escape") return "escape";
+  if (event.metaKey || event.ctrlKey) return active && key === "Enter" ? "send" : null;
+  if (!active) return key === "Enter" ? "entry-enter" : null;
+  if (key === "ArrowUp" || key === "i") return "up";
+  if (key === "ArrowDown" || key === "k") return "next";
+  if (key === "ArrowLeft" || key === "j") return "back";
+  if (key === "ArrowRight" || key === "l") return "forward";
+  if (key === "Enter") return "enter";
+  if (key === "Escape" || key === " ") return "escape";
   return null;
 }
 
@@ -131,6 +139,9 @@ function isNavExemptTarget(target) {
 }
 
 let artifactNavActive = false;
+// The last lone Enter pressed in the chrome outside navigation, the first half of an entry double
+// Enter.
+let navEntryEnterAt = 0;
 
 const frame = /** @type {HTMLIFrameElement} */ (document.getElementById("artifact"));
 const panelScroll = /** @type {HTMLDivElement} */ (document.getElementById("panelScroll"));
@@ -4780,10 +4791,23 @@ document.addEventListener(
   (event) => {
     if (!annotation || ended || !whiteboardOverlay.hidden || !shareDialog.hidden) return;
     if (isNavExemptTarget(event.target)) return;
-    const action = chromeNavKeyAction(event, artifactNavActive);
+    let action = chromeNavKeyAction(event, artifactNavActive);
     if (!action) return;
+    if (action === "entry-enter") {
+      // The first Enter of the pair is left alone, and a held Enter never pairs with itself.
+      if (event.repeat) return;
+      const now = Date.now();
+      if (!(navEntryEnterAt > 0 && now - navEntryEnterAt <= NAV_DOUBLE_ENTER_MS)) {
+        navEntryEnterAt = now;
+        return;
+      }
+      navEntryEnterAt = 0;
+      action = "start";
+    }
     event.preventDefault();
     event.stopPropagation();
+    // A held send is one send.
+    if (action === "send" && event.repeat) return;
     frame.focus();
     postToFrame({ type: "lavish:navKey", action });
   },
